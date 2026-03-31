@@ -14,12 +14,12 @@ fn main() {
 
     for stream in listener.incoming() {
         match stream {
-            Ok(mut stream) => {
+            Ok(mut stream) => loop {
                 let mut buf = Vec::new();
                 let _ = stream.read(&mut buf);
                 stream.write_all(b"+PONG\r\n").unwrap();
                 println!("accepted new connection");
-            }
+            },
             Err(e) => {
                 println!("error: {}", e);
             }
