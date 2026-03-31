@@ -16,7 +16,7 @@ fn main() {
         match stream {
             Ok(mut stream) => {
                 let mut buf = Vec::new();
-                let _ = stream.read_to_end(&mut buf);
+                let _ = stream.read(&mut buf);
                 let Ok(command) = String::from_utf8(buf) else {
                     eprintln!("Failed to parse");
                     continue;
