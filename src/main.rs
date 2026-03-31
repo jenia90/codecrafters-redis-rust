@@ -17,14 +17,7 @@ fn main() {
             Ok(mut stream) => {
                 let mut buf = Vec::new();
                 let _ = stream.read(&mut buf);
-                let Ok(command) = String::from_utf8(buf) else {
-                    eprintln!("Failed to parse");
-                    continue;
-                };
-                match command.as_str() {
-                    "PING" => stream.write_all(b"+PONG\r\n").unwrap(),
-                    _ => {}
-                };
+                stream.write_all(b"+PONG\r\n").unwrap();
                 println!("accepted new connection");
             }
             Err(e) => {
