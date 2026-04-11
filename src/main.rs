@@ -19,9 +19,9 @@ enum RespValue {
     Array(Vec<RespValue>),
 }
 
-impl Into<Vec<u8>> for RespValue {
-    fn into(self) -> Vec<u8> {
-        match self {
+impl From<RespValue> for Vec<u8> {
+    fn from(value: RespValue) -> Self {
+        match value {
             RespValue::SimpleString(s) => format!("+{}\r\n", s).into_bytes(),
             RespValue::BulkString(s) => format!("${}\r\n{}\r\n", s.len(), s).into_bytes(),
             _ => todo!(),
