@@ -186,7 +186,7 @@ fn handle_stream(mut stream: TcpStream) {
                                 match store.get(&key) {
                                     Some((value, expiry)) => {
                                         if let Some(ttl) = expiry
-                                            && ttl.clone() > SystemTime::now()
+                                            && ttl.clone() >= SystemTime::now()
                                         {
                                             return stream.write_all(b"$-1\r\n").unwrap();
                                         }
