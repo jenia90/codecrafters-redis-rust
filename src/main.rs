@@ -1,4 +1,5 @@
 #![allow(unused_imports)]
+use std::collections::HashMap;
 use std::io::BufRead;
 use std::io::Error;
 use std::io::prelude::*;
@@ -114,6 +115,7 @@ impl RespReader {
 fn handle_stream(mut stream: TcpStream) {
     let reader_stream = stream.try_clone().unwrap();
     let mut resp_reader = RespReader::new(reader_stream);
+    let mut store: HashMap<String, String> = HashMap::new();
     loop {
         if let Ok(resp) = resp_reader.read() {
             match resp {
@@ -128,7 +130,7 @@ fn handle_stream(mut stream: TcpStream) {
                     }
                     let (cmd, args) = arr.split_first().unwrap();
                     if let RespValue::BulkString(cmd) = cmd {
-                        if cmd == "ECHO" && args.len() == 1 {
+                        if cmd == "ECHO" && args.len() >= 1 {
                             if let RespValue::BulkString(msg) = &args[0] {
                                 let reply = RespValue::BulkString(msg.clone());
                                 let bytes: Vec<u8> = reply.into();
@@ -136,6 +138,30 @@ fn handle_stream(mut stream: TcpStream) {
                             }
                         } else if cmd == "PING" {
                             stream.write_all(b"+PONG\r\n").unwrap();
+                        } else if cmd == "SET" && args.len() == 2 {
+                            let RespValue::BulkString(key) = args[0].clone() else {
+                                stream.write_all(b"-ERR invalid key\r\n").unwrap();
+                                continue;
+                            };
+                            let RespValue::BulkString(value) = args[1].clone() else {
+                                stream.write_all(b"-ERR invalid value\r\n").unwrap();
+                                continue;
+                            };
+                            store.insert(key, value).unwrap();
+                            stream.write_all(b"+OK\r\n").unwrap();
+                        } else if cmd == "GET" && args.len() == 1 {
+                            let RespValue::BulkString(key) = args[0].clone() else {
+                                stream.write_all(b"-ERR invalid key\r\n").unwrap();
+                                continue;
+                            };
+                            match store.get(&key) {
+                                Some(value) => {
+                                    let value = RespValue::BulkString(value.clone());
+                                    let bytes: Vec<u8> = value.into();
+                                    stream.write_all(&bytes).unwrap();
+                                }
+                                None => stream.write_all(b"$-1\r\n").unwrap(),
+                            }
                         }
                     }
                 }
