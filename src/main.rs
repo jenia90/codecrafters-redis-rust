@@ -134,7 +134,7 @@ fn handle_stream(mut stream: TcpStream) {
                                 let bytes: Vec<u8> = reply.into();
                                 stream.write_all(&bytes).ok();
                             }
-                        } else if cmd == "PONG" {
+                        } else if cmd == "PING" {
                             stream.write_all(b"+PONG\r\n").unwrap();
                         }
                     }
