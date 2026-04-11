@@ -1,21 +1,143 @@
 #![allow(unused_imports)]
+use std::io::BufRead;
+use std::io::Error;
+use std::io::prelude::*;
+use std::string::FromUtf8Error;
+use std::sync::Arc;
 use std::thread::{JoinHandle, spawn};
+use std::vec;
 use std::{
-    io::{Read, Write},
+    io::{BufReader, Read, Write},
     net::{TcpListener, TcpStream},
 };
 
-fn handle_stream(mut stream: TcpStream) {
-    loop {
-        let mut buf = [0; 1024];
-        match stream.read(&mut buf) {
-            Ok(0) => break,
-            Ok(_) => {
-                stream.write_all(b"+PONG\r\n").unwrap();
+#[derive(Debug, PartialEq, Clone)]
+enum RespValue {
+    Integer(i64),
+    SimpleString(String),
+    BulkString(String),
+    Array(Vec<RespValue>),
+}
+
+impl Into<Vec<u8>> for RespValue {
+    fn into(self) -> Vec<u8> {
+        match self {
+            RespValue::SimpleString(s) => format!("+{}\r\n", s).into_bytes(),
+            RespValue::BulkString(s) => format!("${}\r\n{}\r\n", s.len(), s).into_bytes(),
+            _ => todo!(),
+        }
+    }
+}
+
+impl From<&RespValue> for Vec<u8> {
+    fn from(value: &RespValue) -> Self {
+        value.clone().into()
+    }
+}
+
+struct RespReader {
+    reader: BufReader<TcpStream>,
+}
+
+impl RespReader {
+    fn new(stream: TcpStream) -> Self {
+        Self {
+            reader: BufReader::new(stream),
+        }
+    }
+    fn read_byte(&mut self) -> Option<u8> {
+        let mut buf = [0; 1];
+        if let Ok(_) = self.reader.read_exact(&mut buf) {
+            return Some(buf[0]);
+        }
+        None
+    }
+
+    fn read_len(&mut self) -> Result<isize, String> {
+        let mut buf = Vec::new();
+        self.reader.read_until(b'\n', &mut buf).ok();
+        Ok(String::from_utf8_lossy(&buf[..buf.len() - 2])
+            .parse::<isize>()
+            .ok()
+            .unwrap())
+    }
+
+    fn read_string(&mut self, is_simple: bool) -> Result<RespValue, FromUtf8Error> {
+        if is_simple {
+            let mut buf = String::new();
+            self.reader
+                .read_line(&mut buf)
+                .expect("Failed to read simple string");
+            let s = buf.trim_end_matches(['\r', '\n']).to_string();
+            return Ok(RespValue::SimpleString(s));
+        }
+        let len = self.read_len().expect("Failed to read string length");
+        if len < 0 {
+            todo!()
+        }
+        let mut buf = vec![0; len as usize];
+        self.reader.read_exact(&mut buf).ok();
+        self.reader.consume(2); // advance CRLF
+        match String::from_utf8(buf) {
+            Ok(s) => Ok(RespValue::BulkString(s)),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn read_array(&mut self) -> Result<RespValue, FromUtf8Error> {
+        let len = self.read_len().ok().unwrap();
+        if len < 0 {
+            todo!()
+        }
+        let len = len as usize;
+        let mut result: Vec<RespValue> = Vec::with_capacity(len);
+
+        for _ in 0..len {
+            match self.read() {
+                Ok(value) => result.push(value),
+                Err(e) => return Err(e),
             }
-            Err(e) => {
-                println!("error: {}", e);
-                break;
+        }
+        Ok(RespValue::Array(result))
+    }
+
+    fn read(&mut self) -> Result<RespValue, FromUtf8Error> {
+        match self.read_byte() {
+            Some(b'+') => self.read_string(true),
+            Some(b'*') => self.read_array(),
+            Some(b'$') => self.read_string(false),
+            _ => todo!(),
+        }
+    }
+}
+
+fn handle_stream(mut stream: TcpStream) {
+    let reader_stream = stream.try_clone().unwrap();
+    let mut resp_reader = RespReader::new(reader_stream);
+    loop {
+        if let Ok(resp) = resp_reader.read() {
+            match resp {
+                RespValue::SimpleString(s) => {
+                    if s == "PING" {
+                        stream.write_all(b"+PONG\r\n").unwrap();
+                    }
+                }
+                RespValue::Array(arr) => {
+                    if arr.len() == 0 {
+                        continue;
+                    }
+                    let (cmd, args) = arr.split_first().unwrap();
+                    if let RespValue::BulkString(cmd) = cmd {
+                        if cmd == "ECHO" && args.len() == 1 {
+                            if let RespValue::BulkString(msg) = &args[0] {
+                                let reply = RespValue::BulkString(msg.clone());
+                                let bytes: Vec<u8> = reply.into();
+                                stream.write_all(&bytes).ok();
+                            }
+                        }
+                    }
+                }
+                _ => todo!(),
             }
         }
     }
