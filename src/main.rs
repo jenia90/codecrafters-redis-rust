@@ -84,7 +84,7 @@ impl RespReader {
         }
     }
 
-    fn read_array(&mut self) -> Result<RespValue, FromUtf8Error> {
+    fn read_array(&mut self) -> Result<RespValue, String> {
         let len = self.read_len().ok().unwrap();
         if len < 0 {
             todo!()
