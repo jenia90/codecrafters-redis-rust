@@ -101,12 +101,12 @@ impl RespReader {
         Ok(RespValue::Array(result))
     }
 
-    fn read(&mut self) -> Result<RespValue, FromUtf8Error> {
+    fn read(&mut self) -> Result<RespValue, String> {
         match self.read_byte() {
-            Some(b'+') => self.read_string(true),
-            Some(b'*') => self.read_array(),
-            Some(b'$') => self.read_string(false),
-            _ => todo!(),
+            Some(b'+') => self.read_string(true).map_err(|e| e.to_string()),
+            Some(b'*') => self.read_array().map_err(|e| e.to_string()),
+            Some(b'$') => self.read_string(false).map_err(|e| e.to_string()),
+            _ => Err("Invalid start byte".to_string()),
         }
     }
 }
