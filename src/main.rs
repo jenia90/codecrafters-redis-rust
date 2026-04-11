@@ -151,7 +151,7 @@ fn handle_stream(mut stream: TcpStream) {
                             stream.write_all(b"+OK\r\n").unwrap();
                         } else if cmd == "GET" && args.len() == 1 {
                             let RespValue::BulkString(key) = args[0].clone() else {
-                                stream.write_all(b"-ERR invalid key\r\n").unwrap();
+                                stream.write_all(b"$-1\r\n").unwrap();
                                 continue;
                             };
                             match store.get(&key) {
