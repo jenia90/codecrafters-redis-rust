@@ -3,9 +3,12 @@ use std::collections::HashMap;
 use std::io::BufRead;
 use std::io::Error;
 use std::io::prelude::*;
+use std::ops::Add;
 use std::string::FromUtf8Error;
 use std::sync::Arc;
 use std::thread::{JoinHandle, spawn};
+use std::time::Duration;
+use std::time::SystemTime;
 use std::vec;
 use std::{
     io::{BufReader, Read, Write},
@@ -115,7 +118,7 @@ impl RespReader {
 fn handle_stream(mut stream: TcpStream) {
     let reader_stream = stream.try_clone().unwrap();
     let mut resp_reader = RespReader::new(reader_stream);
-    let mut store: HashMap<String, String> = HashMap::new();
+    let mut store: HashMap<String, (String, Option<SystemTime>)> = HashMap::new();
     loop {
         if let Ok(resp) = resp_reader.read() {
             match resp {
@@ -130,38 +133,71 @@ fn handle_stream(mut stream: TcpStream) {
                     }
                     let (cmd, args) = arr.split_first().unwrap();
                     if let RespValue::BulkString(cmd) = cmd {
-                        if cmd == "ECHO" && args.len() >= 1 {
-                            if let RespValue::BulkString(msg) = &args[0] {
-                                let reply = RespValue::BulkString(msg.clone());
-                                let bytes: Vec<u8> = reply.into();
-                                stream.write_all(&bytes).ok();
+                        match cmd.as_str() {
+                            "PING" => {
+                                stream.write_all(b"+PONG\r\n").unwrap();
                             }
-                        } else if cmd == "PING" {
-                            stream.write_all(b"+PONG\r\n").unwrap();
-                        } else if cmd == "SET" && args.len() == 2 {
-                            let RespValue::BulkString(key) = args[0].clone() else {
-                                stream.write_all(b"-ERR invalid key\r\n").unwrap();
-                                continue;
-                            };
-                            let RespValue::BulkString(value) = args[1].clone() else {
-                                stream.write_all(b"-ERR invalid value\r\n").unwrap();
-                                continue;
-                            };
-                            store.entry(key).or_insert(value);
-                            stream.write_all(b"+OK\r\n").unwrap();
-                        } else if cmd == "GET" && args.len() == 1 {
-                            let RespValue::BulkString(key) = args[0].clone() else {
-                                stream.write_all(b"$-1\r\n").unwrap();
-                                continue;
-                            };
-                            match store.get(&key) {
-                                Some(value) => {
-                                    let value = RespValue::BulkString(value.clone());
-                                    let bytes: Vec<u8> = value.into();
-                                    stream.write_all(&bytes).unwrap();
+                            "ECHO" => {
+                                if let RespValue::BulkString(msg) = &args[0]
+                                    && args.len() == 1
+                                {
+                                    let reply = RespValue::BulkString(msg.clone());
+                                    let bytes: Vec<u8> = reply.into();
+                                    stream.write_all(&bytes).ok();
                                 }
-                                None => stream.write_all(b"$-1\r\n").unwrap(),
                             }
+                            "SET" => {
+                                let RespValue::BulkString(key) = args[0].clone() else {
+                                    stream.write_all(b"-ERR invalid key\r\n").unwrap();
+                                    continue;
+                                };
+                                let RespValue::BulkString(value) = args[1].clone() else {
+                                    stream.write_all(b"-ERR invalid value\r\n").unwrap();
+                                    continue;
+                                };
+                                let mut ttl: Option<SystemTime> = None;
+                                if args.len() > 3 {
+                                    let [
+                                        RespValue::BulkString(precision),
+                                        RespValue::BulkString(ttl_str),
+                                    ] = [args[2].clone(), args[3].clone()]
+                                    else {
+                                        stream.write_all(b"-1\r\n").unwrap();
+                                        continue;
+                                    };
+                                    let mut dur = Duration::new(0, 0);
+                                    if precision == "EX" {
+                                        dur = Duration::from_secs(ttl_str.parse::<u64>().unwrap());
+                                    } else if precision == "PX" {
+                                        dur =
+                                            Duration::from_millis(ttl_str.parse::<u64>().unwrap());
+                                    }
+                                    ttl = Some(SystemTime::now().add(dur));
+                                }
+
+                                store.entry(key).or_insert((value, ttl));
+                                stream.write_all(b"+OK\r\n").unwrap();
+                            }
+                            "GET" => {
+                                let RespValue::BulkString(key) = args[0].clone() else {
+                                    stream.write_all(b"$-1\r\n").unwrap();
+                                    continue;
+                                };
+                                match store.get(&key) {
+                                    Some((value, expiry)) => {
+                                        if let Some(ttl) = expiry
+                                            && ttl.clone() > SystemTime::now()
+                                        {
+                                            return stream.write_all(b"$-1\r\n").unwrap();
+                                        }
+                                        let value = RespValue::BulkString(value.clone());
+                                        let bytes: Vec<u8> = value.into();
+                                        stream.write_all(&bytes).unwrap();
+                                    }
+                                    None => stream.write_all(b"$-1\r\n").unwrap(),
+                                }
+                            }
+                            _ => continue,
                         }
                     }
                 }
