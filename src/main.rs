@@ -142,6 +142,19 @@ impl RespReader {
     }
 }
 
+fn range_from_end<T>(s: &[T], start: isize, stop: isize) -> Option<&[T]> {
+    let len = s.len() as isize;
+
+    let start = if start < 0 { len + start } else { start };
+    let stop = if stop < 0 { len + stop } else { stop };
+
+    if start < 0 || stop < 0 || start > stop || stop > len {
+        return None;
+    }
+
+    Some(&s[start as usize..stop as usize])
+}
+
 fn handle_stream(mut stream: TcpStream) {
     let reader_stream = stream.try_clone().unwrap();
     let mut resp_reader = RespReader::new(reader_stream);
@@ -255,34 +268,22 @@ fn handle_stream(mut stream: TcpStream) {
                                     continue;
                                 };
 
-                                let start = start.parse::<usize>().unwrap();
-                                let stop = stop.parse::<usize>().unwrap();
+                                let start = start.parse::<isize>().unwrap();
+                                let stop = stop.parse::<isize>().unwrap();
 
                                 let list = lists.entry(key.clone()).or_default();
-                                if start >= list.len() || start > stop {
-                                    let list = Vec::new();
-                                    let list = RespValue::Array(list);
-                                    let bytes: Vec<u8> = list.into();
-                                    stream.write_all(&bytes).unwrap();
-                                } else if stop >= list.len() {
-                                    let list = RespValue::Array(
-                                        list[start..]
-                                            .iter()
-                                            .map(|e| RespValue::BulkString(e.clone()))
-                                            .collect::<Vec<_>>(),
-                                    );
-                                    let bytes: Vec<u8> = list.into();
-                                    stream.write_all(&bytes).unwrap();
-                                } else {
-                                    let list = RespValue::Array(
-                                        list[start..=stop]
-                                            .iter()
-                                            .map(|e| RespValue::BulkString(e.clone()))
-                                            .collect::<Vec<_>>(),
-                                    );
-                                    let bytes: Vec<u8> = list.into();
-                                    stream.write_all(&bytes).unwrap();
-                                }
+                                let Some(list) = range_from_end(list, start, stop) else {
+                                    stream.write_all(b"-ERR\r\n").unwrap();
+                                    continue;
+                                };
+
+                                let list = RespValue::Array(
+                                    list.iter()
+                                        .map(|v| RespValue::BulkString(v.clone()))
+                                        .collect::<Vec<_>>(),
+                                );
+                                let bytes: Vec<u8> = list.into();
+                                stream.write_all(&bytes).unwrap();
                             }
                             _ => continue,
                         }
