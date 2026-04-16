@@ -25,10 +25,26 @@ enum RespValue {
 
 impl From<RespValue> for Vec<u8> {
     fn from(value: RespValue) -> Self {
+        String::from(value).into_bytes()
+    }
+}
+
+impl From<RespValue> for String {
+    fn from(value: RespValue) -> Self {
         match value {
-            RespValue::SimpleString(s) => format!("+{}\r\n", s).into_bytes(),
-            RespValue::BulkString(s) => format!("${}\r\n{}\r\n", s.len(), s).into_bytes(),
-            _ => todo!(),
+            RespValue::SimpleString(s) => format!("+{}\r\n", s),
+            RespValue::BulkString(s) => format!("${}\r\n{}\r\n", s.len(), s),
+            RespValue::Integer(i) => format!(":{}\r\n", i),
+            RespValue::Array(arr) => {
+                format!(
+                    "*{}\r\n{}",
+                    arr.len(),
+                    arr.iter()
+                        .map(|v| String::from(v))
+                        .collect::<Vec<_>>()
+                        .join("")
+                )
+            }
         }
     }
 }
@@ -36,6 +52,12 @@ impl From<RespValue> for Vec<u8> {
 impl From<&RespValue> for Vec<u8> {
     fn from(value: &RespValue) -> Self {
         value.clone().into()
+    }
+}
+
+impl From<&RespValue> for String {
+    fn from(value: &RespValue) -> Self {
+        String::from(value.clone())
     }
 }
 
@@ -57,16 +79,16 @@ impl RespReader {
         None
     }
 
-    fn read_len(&mut self) -> Result<isize, String> {
+    fn read_int(&mut self) -> Result<RespValue, String> {
         let mut buf = Vec::new();
         self.reader.read_until(b'\n', &mut buf).ok();
-        Ok(String::from_utf8_lossy(&buf[..buf.len() - 2])
-            .parse::<isize>()
-            .ok()
-            .unwrap())
+        match String::from_utf8_lossy(&buf[..buf.len() - 2]).parse::<i64>() {
+            Ok(i) => Ok(RespValue::Integer(i)),
+            Err(e) => Err(e.to_string()),
+        }
     }
 
-    fn read_string(&mut self, is_simple: bool) -> Result<RespValue, FromUtf8Error> {
+    fn read_string(&mut self, is_simple: bool) -> Result<RespValue, String> {
         if is_simple {
             let mut buf = String::new();
             self.reader
@@ -75,7 +97,9 @@ impl RespReader {
             let s = buf.trim_end_matches(['\r', '\n']).to_string();
             return Ok(RespValue::SimpleString(s));
         }
-        let len = self.read_len().expect("Failed to read string length");
+        let Ok(RespValue::Integer(len)) = self.read_int() else {
+            return Err("Failed to parse string length".to_string());
+        };
         if len < 0 {
             todo!()
         }
@@ -84,12 +108,14 @@ impl RespReader {
         self.reader.consume(2); // advance CRLF
         match String::from_utf8(buf) {
             Ok(s) => Ok(RespValue::BulkString(s)),
-            Err(e) => Err(e),
+            Err(e) => Err(e.to_string()),
         }
     }
 
     fn read_array(&mut self) -> Result<RespValue, String> {
-        let len = self.read_len().ok().unwrap();
+        let Ok(RespValue::Integer(len)) = self.read_int() else {
+            return Err(format!("Failed to get array len"));
+        };
         if len < 0 {
             todo!()
         }
@@ -109,6 +135,7 @@ impl RespReader {
         match self.read_byte() {
             Some(b'+') => self.read_string(true).map_err(|e| e.to_string()),
             Some(b'*') => self.read_array().map_err(|e| e.to_string()),
+            Some(b':') => self.read_int(),
             Some(b'$') => self.read_string(false).map_err(|e| e.to_string()),
             _ => Err("Invalid start byte".to_string()),
         }
@@ -119,6 +146,7 @@ fn handle_stream(mut stream: TcpStream) {
     let reader_stream = stream.try_clone().unwrap();
     let mut resp_reader = RespReader::new(reader_stream);
     let mut store: HashMap<String, (String, Option<SystemTime>)> = HashMap::new();
+    let mut lists: HashMap<String, Vec<String>> = HashMap::new();
     loop {
         if let Ok(resp) = resp_reader.read() {
             match resp {
@@ -196,6 +224,20 @@ fn handle_stream(mut stream: TcpStream) {
                                     }
                                     None => stream.write_all(b"$-1\r\n").unwrap(),
                                 }
+                            }
+                            "RPUSH" => {
+                                let RespValue::BulkString(key) = args[0].clone() else {
+                                    stream.write_all(b"-ERR wrong type\r\n").unwrap();
+                                    continue;
+                                };
+                                let RespValue::BulkString(value) = args[1].clone() else {
+                                    stream.write_all(b"-ERR wrong type\r\n").unwrap();
+                                    continue;
+                                };
+                                let list = lists.entry(key).or_insert(vec![value]);
+                                let len = RespValue::Integer(list.len() as i64);
+                                let bytes: Vec<u8> = len.into();
+                                stream.write_all(&bytes).unwrap();
                             }
                             _ => continue,
                         }
