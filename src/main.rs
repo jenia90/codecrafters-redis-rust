@@ -142,17 +142,17 @@ impl RespReader {
     }
 }
 
-fn range_from_end<T>(s: &[T], start: isize, stop: isize) -> Option<&[T]> {
+fn range_from_end<T: Clone>(s: &Vec<T>, start: isize, stop: isize) -> Option<Vec<T>> {
     let len = s.len() as isize;
 
     let start = if start < 0 { len + start } else { start };
     let stop = if stop < 0 { len + stop } else { stop };
 
     if start < 0 || stop < 0 || start > stop || stop > len {
-        return None;
+        return Some(vec![]);
     }
 
-    Some(&s[start as usize..=stop as usize])
+    Some(s[start as usize..=stop as usize].iter().cloned().collect())
 }
 
 fn handle_stream(mut stream: TcpStream) {
