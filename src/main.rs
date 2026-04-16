@@ -293,6 +293,16 @@ fn handle_stream(mut stream: TcpStream) {
                                 let bytes: Vec<u8> = list.into();
                                 stream.write_all(&bytes).unwrap();
                             }
+                            "LLEN" => {
+                                let RespValue::BulkString(key) = args[0].clone() else {
+                                    stream.write_all(b"-ERR wrong type\r\n").unwrap();
+                                    continue;
+                                };
+                                let list = lists.entry(key.clone()).or_default();
+                                let len = RespValue::Integer(list.len() as i64);
+                                let bytes: Vec<u8> = len.into();
+                                stream.write_all(&bytes).unwrap();
+                            }
                             _ => continue,
                         }
                     }
