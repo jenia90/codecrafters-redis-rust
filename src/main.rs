@@ -248,18 +248,18 @@ fn handle_stream(mut stream: TcpStream) {
                                     stream.write_all(b"-ERR wrong type\r\n").unwrap();
                                     continue;
                                 };
-                                let (RespValue::Integer(start), RespValue::Integer(stop)) =
+                                let (RespValue::BulkString(start), RespValue::BulkString(stop)) =
                                     (args[1].clone(), args[2].clone())
                                 else {
                                     stream.write_all(b"-ERR wrong type\r\n").unwrap();
                                     continue;
                                 };
 
-                                let start = start as usize;
-                                let stop = stop as usize;
+                                let start = start.parse::<usize>().unwrap();
+                                let stop = stop.parse::<usize>().unwrap();
 
                                 let list = lists.entry(key.clone()).or_default();
-                                if start >= list.len() || start < stop {
+                                if start >= list.len() || start > stop {
                                     let list = Vec::new();
                                     let list = RespValue::Array(list);
                                     let bytes: Vec<u8> = list.into();
