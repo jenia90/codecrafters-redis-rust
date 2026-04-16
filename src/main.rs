@@ -146,7 +146,7 @@ fn range_from_end<T: Clone>(s: &Vec<T>, start: isize, stop: isize) -> Option<Vec
     let len = s.len() as isize;
 
     let start = if start < 0 {
-        (len + start).min(0)
+        (len + start).max(0)
     } else {
         start
     };
