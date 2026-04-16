@@ -315,7 +315,7 @@ fn handle_stream(mut stream: TcpStream) {
                                     stream.write_all(b"-ERR wrong type\r\n").unwrap();
                                     continue;
                                 };
-                                let mut num_elems_to_pop: usize = 0;
+                                let mut num_elems_to_pop: usize = 1;
                                 if let Some(RespValue::BulkString(elems)) = args.get(1) {
                                     num_elems_to_pop = elems.parse().unwrap();
                                 };
