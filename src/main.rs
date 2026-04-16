@@ -234,7 +234,8 @@ fn handle_stream(mut stream: TcpStream) {
                                     stream.write_all(b"-ERR wrong type\r\n").unwrap();
                                     continue;
                                 };
-                                let list = lists.entry(key).or_insert(vec![value]);
+                                let list = lists.entry(key).or_insert(Vec::new());
+                                list.push(value);
                                 let len = RespValue::Integer(list.len() as i64);
                                 let bytes: Vec<u8> = len.into();
                                 stream.write_all(&bytes).unwrap();
