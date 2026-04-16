@@ -303,6 +303,17 @@ fn handle_stream(mut stream: TcpStream) {
                                 let bytes: Vec<u8> = len.into();
                                 stream.write_all(&bytes).unwrap();
                             }
+                            "LPOP" => {
+                                let RespValue::BulkString(key) = args[0].clone() else {
+                                    stream.write_all(b"-ERR wrong type\r\n").unwrap();
+                                    continue;
+                                };
+                                let list = lists.entry(key.clone()).or_default();
+                                let element = list.remove(0);
+                                let len = RespValue::BulkString(element);
+                                let bytes: Vec<u8> = len.into();
+                                stream.write_all(&bytes).unwrap();
+                            }
                             _ => continue,
                         }
                     }
