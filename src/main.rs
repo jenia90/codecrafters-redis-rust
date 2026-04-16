@@ -145,7 +145,11 @@ impl RespReader {
 fn range_from_end<T: Clone>(s: &Vec<T>, start: isize, stop: isize) -> Option<Vec<T>> {
     let len = s.len() as isize;
 
-    let start = if start < 0 { len + start } else { start };
+    let start = if start < 0 {
+        (len + start).min(0)
+    } else {
+        start
+    };
     let stop = if stop < 0 { len + stop } else { stop };
 
     if start < 0 || stop < 0 || start > stop || stop > len {
