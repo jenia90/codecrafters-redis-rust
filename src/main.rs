@@ -242,7 +242,7 @@ fn handle_stream(mut stream: TcpStream) {
                                     None => stream.write_all(b"$-1\r\n").unwrap(),
                                 }
                             }
-                            "RPUSH" => {
+                            "RPUSH" | "LPUSH" => {
                                 let mut args_iter = args.iter();
                                 let Some(RespValue::BulkString(key)) = args_iter.next() else {
                                     stream.write_all(b"-ERR wrong type\r\n").unwrap();
@@ -254,7 +254,11 @@ fn handle_stream(mut stream: TcpStream) {
                                         stream.write_all(b"-ERR wrong type\r\n").unwrap();
                                         continue;
                                     };
-                                    list.push(value);
+                                    if cmd == "RPUSH" {
+                                        list.push(value);
+                                    } else {
+                                        list.insert(0, value);
+                                    }
                                 }
                                 let len = RespValue::Integer(list.len() as i64);
                                 let bytes: Vec<u8> = len.into();
