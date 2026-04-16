@@ -61,6 +61,17 @@ impl From<&RespValue> for String {
     }
 }
 
+impl From<Vec<String>> for RespValue {
+    fn from(value: Vec<String>) -> Self {
+        RespValue::Array(
+            value
+                .iter()
+                .map(|v| RespValue::BulkString(v.clone()))
+                .collect(),
+        )
+    }
+}
+
 struct RespReader {
     reader: BufReader<TcpStream>,
 }
@@ -285,11 +296,7 @@ fn handle_stream(mut stream: TcpStream) {
                                     continue;
                                 };
 
-                                let list = RespValue::Array(
-                                    list.iter()
-                                        .map(|v| RespValue::BulkString(v.clone()))
-                                        .collect::<Vec<_>>(),
-                                );
+                                let list: RespValue = list.into();
                                 let bytes: Vec<u8> = list.into();
                                 stream.write_all(&bytes).unwrap();
                             }
@@ -308,10 +315,14 @@ fn handle_stream(mut stream: TcpStream) {
                                     stream.write_all(b"-ERR wrong type\r\n").unwrap();
                                     continue;
                                 };
+                                let mut num_elems_to_pop: usize = 0;
+                                if let Some(RespValue::BulkString(elems)) = args.get(1) {
+                                    num_elems_to_pop = elems.parse().unwrap();
+                                };
                                 let list = lists.entry(key.clone()).or_default();
-                                let element = list.remove(0);
-                                let len = RespValue::BulkString(element);
-                                let bytes: Vec<u8> = len.into();
+                                let elements = list.drain(..num_elems_to_pop).collect::<Vec<_>>();
+                                let list: RespValue = elements.into();
+                                let bytes: Vec<u8> = list.into();
                                 stream.write_all(&bytes).unwrap();
                             }
                             _ => continue,
