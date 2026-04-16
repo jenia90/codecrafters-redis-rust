@@ -226,13 +226,14 @@ fn handle_stream(mut stream: TcpStream) {
                                 }
                             }
                             "RPUSH" => {
-                                let RespValue::BulkString(key) = args[0].clone() else {
+                                let mut args_iter = args.iter();
+                                let Some(RespValue::BulkString(key)) = args_iter.next() else {
                                     stream.write_all(b"-ERR wrong type\r\n").unwrap();
                                     continue;
                                 };
-                                let list = lists.entry(key).or_insert(Vec::new());
-                                for a in args.iter().skip(1) {
-                                    let RespValue::BulkString(value) = a.clone() else {
+                                let list = lists.entry(key.clone()).or_insert(Vec::new());
+                                while let Some(arg) = args_iter.next() {
+                                    let RespValue::BulkString(value) = arg.clone() else {
                                         stream.write_all(b"-ERR wrong type\r\n").unwrap();
                                         continue;
                                     };
