@@ -152,7 +152,7 @@ fn range_from_end<T>(s: &[T], start: isize, stop: isize) -> Option<&[T]> {
         return None;
     }
 
-    Some(&s[start as usize..stop as usize])
+    Some(&s[start as usize..=stop as usize])
 }
 
 fn handle_stream(mut stream: TcpStream) {
