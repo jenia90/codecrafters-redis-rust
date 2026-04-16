@@ -150,9 +150,9 @@ fn range_from_end<T: Clone>(s: &Vec<T>, start: isize, stop: isize) -> Option<Vec
     } else {
         start
     };
-    let stop = if stop < 0 { len + stop } else { stop };
+    let stop = (if stop < 0 { len + stop } else { stop }).min(len - 1);
 
-    if start < 0 || stop < 0 || start > stop || stop > len {
+    if stop < 0 || start > stop {
         return Some(vec![]);
     }
 
