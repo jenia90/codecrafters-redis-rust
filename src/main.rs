@@ -230,12 +230,14 @@ fn handle_stream(mut stream: TcpStream) {
                                     stream.write_all(b"-ERR wrong type\r\n").unwrap();
                                     continue;
                                 };
-                                let RespValue::BulkString(value) = args[1].clone() else {
-                                    stream.write_all(b"-ERR wrong type\r\n").unwrap();
-                                    continue;
-                                };
                                 let list = lists.entry(key).or_insert(Vec::new());
-                                list.push(value);
+                                for a in args.iter().skip(1) {
+                                    let RespValue::BulkString(value) = a.clone() else {
+                                        stream.write_all(b"-ERR wrong type\r\n").unwrap();
+                                        continue;
+                                    };
+                                    list.push(value);
+                                }
                                 let len = RespValue::Integer(list.len() as i64);
                                 let bytes: Vec<u8> = len.into();
                                 stream.write_all(&bytes).unwrap();
