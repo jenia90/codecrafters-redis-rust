@@ -316,7 +316,7 @@ fn handle_stream(mut stream: TcpStream) {
                                     continue;
                                 };
                                 let list = lists.entry(key.clone()).or_default();
-                                let mut result: RespValue;
+                                let result: RespValue;
                                 if let Some(RespValue::BulkString(elems)) = args.get(1) {
                                     let num_elems_to_pop: usize = elems.parse().unwrap();
                                     let elements =
