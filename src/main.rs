@@ -315,14 +315,17 @@ fn handle_stream(mut stream: TcpStream) {
                                     stream.write_all(b"-ERR wrong type\r\n").unwrap();
                                     continue;
                                 };
-                                let mut num_elems_to_pop: usize = 1;
-                                if let Some(RespValue::BulkString(elems)) = args.get(1) {
-                                    num_elems_to_pop = elems.parse().unwrap();
-                                };
                                 let list = lists.entry(key.clone()).or_default();
-                                let elements = list.drain(..num_elems_to_pop).collect::<Vec<_>>();
-                                let list: RespValue = elements.into();
-                                let bytes: Vec<u8> = list.into();
+                                let mut result: RespValue;
+                                if let Some(RespValue::BulkString(elems)) = args.get(1) {
+                                    let num_elems_to_pop: usize = elems.parse().unwrap();
+                                    let elements =
+                                        list.drain(..num_elems_to_pop).collect::<Vec<_>>();
+                                    result = elements.into();
+                                } else {
+                                    result = RespValue::BulkString(list.remove(0));
+                                };
+                                let bytes: Vec<u8> = result.into();
                                 stream.write_all(&bytes).unwrap();
                             }
                             _ => continue,
