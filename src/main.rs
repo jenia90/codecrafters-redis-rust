@@ -1,180 +1,24 @@
 #![allow(unused_imports)]
 use std::collections::HashMap;
-use std::io::BufRead;
 use std::io::Error;
-use std::io::prelude::*;
 use std::ops::Add;
-use std::string::FromUtf8Error;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::thread::{JoinHandle, spawn};
-use std::time::Duration;
 use std::time::SystemTime;
+use std::time::{Duration, Instant};
 use std::vec;
 use std::{
-    io::{BufReader, Read, Write},
+    io::Write,
     net::{TcpListener, TcpStream},
 };
 
-#[derive(Debug, PartialEq, Clone)]
-enum RespValue {
-    Integer(i64),
-    SimpleString(String),
-    BulkString(String),
-    Array(Vec<RespValue>),
-}
+use codecrafters_redis::range_from_end;
+use codecrafters_redis::resp::{RespReader, RespValue};
+use codecrafters_redis::store::{DataStore, StoreError, StoreValue};
 
-impl From<RespValue> for Vec<u8> {
-    fn from(value: RespValue) -> Self {
-        String::from(value).into_bytes()
-    }
-}
-
-impl From<RespValue> for String {
-    fn from(value: RespValue) -> Self {
-        match value {
-            RespValue::SimpleString(s) => format!("+{}\r\n", s),
-            RespValue::BulkString(s) => format!("${}\r\n{}\r\n", s.len(), s),
-            RespValue::Integer(i) => format!(":{}\r\n", i),
-            RespValue::Array(arr) => {
-                format!(
-                    "*{}\r\n{}",
-                    arr.len(),
-                    arr.iter()
-                        .map(|v| String::from(v))
-                        .collect::<Vec<_>>()
-                        .join("")
-                )
-            }
-        }
-    }
-}
-
-impl From<&RespValue> for Vec<u8> {
-    fn from(value: &RespValue) -> Self {
-        value.clone().into()
-    }
-}
-
-impl From<&RespValue> for String {
-    fn from(value: &RespValue) -> Self {
-        String::from(value.clone())
-    }
-}
-
-impl From<Vec<String>> for RespValue {
-    fn from(value: Vec<String>) -> Self {
-        RespValue::Array(
-            value
-                .iter()
-                .map(|v| RespValue::BulkString(v.clone()))
-                .collect(),
-        )
-    }
-}
-
-struct RespReader {
-    reader: BufReader<TcpStream>,
-}
-
-impl RespReader {
-    fn new(stream: TcpStream) -> Self {
-        Self {
-            reader: BufReader::new(stream),
-        }
-    }
-    fn read_byte(&mut self) -> Option<u8> {
-        let mut buf = [0; 1];
-        if let Ok(_) = self.reader.read_exact(&mut buf) {
-            return Some(buf[0]);
-        }
-        None
-    }
-
-    fn read_int(&mut self) -> Result<RespValue, String> {
-        let mut buf = Vec::new();
-        self.reader.read_until(b'\n', &mut buf).ok();
-        match String::from_utf8_lossy(&buf[..buf.len() - 2]).parse::<i64>() {
-            Ok(i) => Ok(RespValue::Integer(i)),
-            Err(e) => Err(e.to_string()),
-        }
-    }
-
-    fn read_string(&mut self, is_simple: bool) -> Result<RespValue, String> {
-        if is_simple {
-            let mut buf = String::new();
-            self.reader
-                .read_line(&mut buf)
-                .expect("Failed to read simple string");
-            let s = buf.trim_end_matches(['\r', '\n']).to_string();
-            return Ok(RespValue::SimpleString(s));
-        }
-        let Ok(RespValue::Integer(len)) = self.read_int() else {
-            return Err("Failed to parse string length".to_string());
-        };
-        if len < 0 {
-            todo!()
-        }
-        let mut buf = vec![0; len as usize];
-        self.reader.read_exact(&mut buf).ok();
-        self.reader.consume(2); // advance CRLF
-        match String::from_utf8(buf) {
-            Ok(s) => Ok(RespValue::BulkString(s)),
-            Err(e) => Err(e.to_string()),
-        }
-    }
-
-    fn read_array(&mut self) -> Result<RespValue, String> {
-        let Ok(RespValue::Integer(len)) = self.read_int() else {
-            return Err(format!("Failed to get array len"));
-        };
-        if len < 0 {
-            todo!()
-        }
-        let len = len as usize;
-        let mut result: Vec<RespValue> = Vec::with_capacity(len);
-
-        for _ in 0..len {
-            match self.read() {
-                Ok(value) => result.push(value),
-                Err(e) => return Err(e),
-            }
-        }
-        Ok(RespValue::Array(result))
-    }
-
-    fn read(&mut self) -> Result<RespValue, String> {
-        match self.read_byte() {
-            Some(b'+') => self.read_string(true).map_err(|e| e.to_string()),
-            Some(b'*') => self.read_array().map_err(|e| e.to_string()),
-            Some(b':') => self.read_int(),
-            Some(b'$') => self.read_string(false).map_err(|e| e.to_string()),
-            _ => Err("Invalid start byte".to_string()),
-        }
-    }
-}
-
-fn range_from_end<T: Clone>(s: &Vec<T>, start: isize, stop: isize) -> Option<Vec<T>> {
-    let len = s.len() as isize;
-
-    let start = if start < 0 {
-        (len + start).max(0)
-    } else {
-        start
-    };
-    let stop = (if stop < 0 { len + stop } else { stop }).min(len - 1);
-
-    if stop < 0 || start > stop {
-        return Some(vec![]);
-    }
-
-    Some(s[start as usize..=stop as usize].iter().cloned().collect())
-}
-
-fn handle_stream(mut stream: TcpStream) {
+fn handle_stream(mut stream: TcpStream, data_store: Arc<RwLock<DataStore>>) {
     let reader_stream = stream.try_clone().unwrap();
     let mut resp_reader = RespReader::new(reader_stream);
-    let mut store: HashMap<String, (String, Option<SystemTime>)> = HashMap::new();
-    let mut lists: HashMap<String, Vec<String>> = HashMap::new();
     loop {
         if let Ok(resp) = resp_reader.read() {
             match resp {
@@ -211,7 +55,7 @@ fn handle_stream(mut stream: TcpStream) {
                                     stream.write_all(b"-ERR invalid value\r\n").unwrap();
                                     continue;
                                 };
-                                let mut ttl: Option<SystemTime> = None;
+                                let mut ttl: Option<Instant> = None;
                                 if args.len() > 3 {
                                     let [
                                         RespValue::BulkString(precision),
@@ -228,10 +72,12 @@ fn handle_stream(mut stream: TcpStream) {
                                         dur =
                                             Duration::from_millis(ttl_str.parse::<u64>().unwrap());
                                     }
-                                    ttl = Some(SystemTime::now().add(dur));
+                                    ttl = Some(Instant::now().add(dur));
                                 }
 
-                                store.entry(key).or_insert((value, ttl));
+                                let value = StoreValue::String(value);
+                                data_store.write().unwrap().set(&key, value, ttl).ok();
+
                                 stream.write_all(b"+OK\r\n").unwrap();
                             }
                             "GET" => {
@@ -239,18 +85,13 @@ fn handle_stream(mut stream: TcpStream) {
                                     stream.write_all(b"$-1\r\n").unwrap();
                                     continue;
                                 };
-                                match store.get(&key) {
-                                    Some((value, expiry)) => {
-                                        if let Some(ttl) = expiry
-                                            && ttl.clone() < SystemTime::now()
-                                        {
-                                            return stream.write_all(b"$-1\r\n").unwrap();
-                                        }
+                                match data_store.read().unwrap().get(&key) {
+                                    Ok(StoreValue::String(value)) => {
                                         let value = RespValue::BulkString(value.clone());
                                         let bytes: Vec<u8> = value.into();
                                         stream.write_all(&bytes).unwrap();
                                     }
-                                    None => stream.write_all(b"$-1\r\n").unwrap(),
+                                    _ => stream.write_all(b"$-1\r\n").unwrap(),
                                 }
                             }
                             "RPUSH" | "LPUSH" => {
@@ -259,19 +100,23 @@ fn handle_stream(mut stream: TcpStream) {
                                     stream.write_all(b"-ERR wrong type\r\n").unwrap();
                                     continue;
                                 };
-                                let list = lists.entry(key.clone()).or_insert(Vec::new());
+                                let mut values: Vec<String> = Vec::new();
                                 while let Some(arg) = args_iter.next() {
-                                    let RespValue::BulkString(value) = arg.clone() else {
-                                        stream.write_all(b"-ERR wrong type\r\n").unwrap();
-                                        continue;
+                                    if let RespValue::BulkString(value) = arg.clone() {
+                                        values.push(value);
                                     };
-                                    if cmd == "RPUSH" {
-                                        list.push(value);
-                                    } else {
-                                        list.insert(0, value);
-                                    }
                                 }
-                                let len = RespValue::Integer(list.len() as i64);
+                                let len;
+                                if cmd == "RPUSH" {
+                                    len = data_store.write().unwrap().rpush(key, values).expect(
+                                        format!("Failed to {} values to {}", cmd, key).as_str(),
+                                    );
+                                } else {
+                                    len = data_store.write().unwrap().lpush(key, values).expect(
+                                        format!("Failed to {} values to {}", cmd, key).as_str(),
+                                    );
+                                }
+                                let len = RespValue::Integer(len as i64);
                                 let bytes: Vec<u8> = len.into();
                                 stream.write_all(&bytes).unwrap();
                             }
@@ -290,9 +135,9 @@ fn handle_stream(mut stream: TcpStream) {
                                 let start = start.parse::<isize>().unwrap();
                                 let stop = stop.parse::<isize>().unwrap();
 
-                                let list = lists.entry(key.clone()).or_default();
-                                let Some(list) = range_from_end(list, start, stop) else {
-                                    stream.write_all(b"-ERR\r\n").unwrap();
+                                let Ok(list) = data_store.read().unwrap().lrange(&key, start, stop)
+                                else {
+                                    stream.write_all(b"*0\r\n").unwrap();
                                     continue;
                                 };
 
@@ -305,8 +150,11 @@ fn handle_stream(mut stream: TcpStream) {
                                     stream.write_all(b"-ERR wrong type\r\n").unwrap();
                                     continue;
                                 };
-                                let list = lists.entry(key.clone()).or_default();
-                                let len = RespValue::Integer(list.len() as i64);
+                                let len = match data_store.read().unwrap().llen(&key) {
+                                    Ok(l) => l,
+                                    Err(_) => 0,
+                                };
+                                let len = RespValue::Integer(len as i64);
                                 let bytes: Vec<u8> = len.into();
                                 stream.write_all(&bytes).unwrap();
                             }
@@ -315,18 +163,76 @@ fn handle_stream(mut stream: TcpStream) {
                                     stream.write_all(b"-ERR wrong type\r\n").unwrap();
                                     continue;
                                 };
-                                let list = lists.entry(key.clone()).or_default();
-                                let result: RespValue;
+                                let mut num_elems_to_pop: usize = 1;
                                 if let Some(RespValue::BulkString(elems)) = args.get(1) {
-                                    let num_elems_to_pop: usize = elems.parse().unwrap();
-                                    let elements =
-                                        list.drain(..num_elems_to_pop).collect::<Vec<_>>();
-                                    result = elements.into();
-                                } else {
-                                    result = RespValue::BulkString(list.remove(0));
+                                    num_elems_to_pop = elems.parse().unwrap();
                                 };
+                                let result = match data_store
+                                    .write()
+                                    .unwrap()
+                                    .lpop(&key, Some(num_elems_to_pop))
+                                {
+                                    Ok(elems) if elems.len() > 1 => RespValue::Array(
+                                        elems
+                                            .iter()
+                                            .map(|v| RespValue::BulkString(v.clone()))
+                                            .collect(),
+                                    ),
+                                    Ok(elems) if elems.len() == 1 => {
+                                        RespValue::BulkString(elems.into_iter().next().unwrap())
+                                    }
+                                    _ => {
+                                        continue;
+                                    }
+                                };
+
                                 let bytes: Vec<u8> = result.into();
                                 stream.write_all(&bytes).unwrap();
+                            }
+                            "BLPOP" => {
+                                let RespValue::BulkString(key) = args[0].clone() else {
+                                    stream.write_all(b"-ERR wrong type\r\n").unwrap();
+                                    continue;
+                                };
+                                let timeout: Option<Instant>;
+                                if let Some(RespValue::BulkString(value)) = args.get(1)
+                                    && value != "0"
+                                {
+                                    let time = value.parse::<u64>().unwrap();
+                                    let dur = Duration::from_secs(time);
+                                    timeout = Some(Instant::now().add(dur));
+                                } else {
+                                    timeout = None;
+                                };
+
+                                loop {
+                                    match data_store.write().unwrap().lpop(&key, Some(1)) {
+                                        Ok(mut elems) if !elems.is_empty() => {
+                                            let value = elems.remove(0);
+                                            let result = RespValue::Array(vec![
+                                                RespValue::BulkString(key.clone()),
+                                                RespValue::BulkString(value),
+                                            ]);
+                                            let bytes: Vec<u8> = result.into();
+                                            stream.write_all(&bytes).unwrap();
+                                            break;
+                                        }
+                                        Ok(_) => {}
+                                        Err(StoreError::NotFound) => {}
+                                        Err(_) => {
+                                            stream.write_all(b"-ERR internal error\r\n").unwrap();
+                                            break;
+                                        }
+                                    }
+                                    if let Some(timeout) = timeout {
+                                        if timeout <= Instant::now() {
+                                            stream.write_all(b"*-1\r\n").unwrap();
+                                            break;
+                                        }
+                                    }
+
+                                    std::thread::sleep(Duration::from_millis(500));
+                                }
                             }
                             _ => continue,
                         }
@@ -342,11 +248,13 @@ fn main() {
     let listener = TcpListener::bind("127.0.0.1:6379").unwrap();
 
     let mut threads: Vec<JoinHandle<()>> = Vec::new();
+    let store = Arc::new(RwLock::new(DataStore::new()));
 
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
-                threads.push(std::thread::spawn(move || handle_stream(stream)));
+                let store = Arc::clone(&store);
+                threads.push(std::thread::spawn(move || handle_stream(stream, store)));
             }
             Err(e) => {
                 println!("error: {}", e);
