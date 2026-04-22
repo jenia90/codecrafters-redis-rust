@@ -235,6 +235,26 @@ fn handle_stream(mut stream: TcpStream, data_store: Arc<RwLock<DataStore>>) {
                                     std::thread::sleep(Duration::from_millis(500));
                                 }
                             }
+                            "TYPE" => {
+                                let RespValue::BulkString(key) = args[0].clone() else {
+                                    stream.write_all(b"-ERR wrong type\r\n").unwrap();
+                                    continue;
+                                };
+
+                                let key_type: &str = match data_store.read().unwrap().get(&key) {
+                                    Ok(v) => match v {
+                                        StoreValue::String(_) => "string",
+                                        StoreValue::List(_) => "array",
+                                        StoreValue::Set(_) => "set",
+                                        StoreValue::Hash(_) => "hash",
+                                    },
+                                    Err(_) => "none",
+                                };
+
+                                let ret = RespValue::SimpleString(key_type.into());
+                                let bytes: Vec<u8> = ret.into();
+                                stream.write_all(&bytes).unwrap();
+                            }
                             _ => continue,
                         }
                     }
