@@ -14,7 +14,7 @@ use std::{
 
 use codecrafters_redis::range_from_end;
 use codecrafters_redis::resp::{RespReader, RespValue};
-use codecrafters_redis::store::{DataStore, StoreError, StoreValue};
+use codecrafters_redis::store::{DataStore, StoreError, StoreValue, StreamValue};
 
 fn handle_stream(mut stream: TcpStream, data_store: Arc<RwLock<DataStore>>) {
     let reader_stream = stream.try_clone().unwrap();
@@ -247,6 +247,7 @@ fn handle_stream(mut stream: TcpStream, data_store: Arc<RwLock<DataStore>>) {
                                         StoreValue::List(_) => "array",
                                         StoreValue::Set(_) => "set",
                                         StoreValue::Hash(_) => "hash",
+                                        StoreValue::Stream(_) => "stream",
                                     },
                                     Err(_) => "none",
                                 };
@@ -254,6 +255,38 @@ fn handle_stream(mut stream: TcpStream, data_store: Arc<RwLock<DataStore>>) {
                                 let ret = RespValue::SimpleString(key_type.into());
                                 let bytes: Vec<u8> = ret.into();
                                 stream.write_all(&bytes).unwrap();
+                            }
+                            "XADD" => {
+                                let mut args_iter = args.iter();
+                                let Some(RespValue::BulkString(key)) = args_iter.next() else {
+                                    stream.write_all(b"-ERR wrong type\r\n").unwrap();
+                                    continue;
+                                };
+                                let Some(RespValue::BulkString(id)) = args_iter.next() else {
+                                    stream.write_all(b"-ERR wrong type\r\n").unwrap();
+                                    continue;
+                                };
+                                let mut values: Vec<(String, String)> = Vec::new();
+                                while let (Some(k), Some(v)) = (args_iter.next(), args_iter.next())
+                                {
+                                    let RespValue::BulkString(k) = k.clone() else {
+                                        todo!()
+                                    };
+                                    let RespValue::BulkString(v) = v.clone() else {
+                                        todo!()
+                                    };
+                                    values.push((k, v))
+                                }
+
+                                if let Ok(id) = data_store
+                                    .write()
+                                    .unwrap()
+                                    .xadd(key, StreamValue::new(id.clone(), values))
+                                {
+                                    let ret = RespValue::BulkString(id.into());
+                                    let bytes: Vec<u8> = ret.into();
+                                    stream.write_all(&bytes).unwrap();
+                                }
                             }
                             _ => continue,
                         }

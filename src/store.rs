@@ -1,4 +1,7 @@
-use std::{collections::HashMap, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Instant,
+};
 use thiserror::Error;
 
 use crate::range_from_end;
@@ -13,10 +16,29 @@ pub enum StoreError {
     AlreadyExists,
 }
 
+#[derive(Debug, Clone, Eq, PartialEq, PartialOrd, Hash)]
+pub struct StreamValue {
+    id: String,
+    data: Vec<(String, String)>,
+}
+
+impl StreamValue {
+    pub fn new(id: String, data: Vec<(String, String)>) -> Self {
+        Self { id, data }
+    }
+}
+
+impl Ord for StreamValue {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.id.cmp(&other.id)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum StoreValue {
     String(String),
     List(Vec<String>),
+    Stream(HashSet<StreamValue>),
     Hash(HashMap<String, String>),
     Set(std::collections::HashSet<String>),
 }
@@ -119,6 +141,18 @@ impl DataStore {
             }
             _ => Err(StoreError::NotFound),
         }
+    }
+
+    pub fn xadd(&mut self, key: &str, value: StreamValue) -> Result<String, StoreError> {
+        let entries = self
+            .data
+            .entry(key.into())
+            .or_insert_with(|| StoreValue::Stream(HashSet::new()));
+        if let StoreValue::Stream(entries) = entries {
+            entries.insert(value.clone());
+        }
+
+        Ok(value.id)
     }
 
     pub fn remove(&mut self, key: &str) {
