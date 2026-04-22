@@ -1,7 +1,7 @@
 #![allow(unused_imports)]
 use std::collections::HashMap;
 use std::io::Error;
-use std::ops::Add;
+use std::ops::{Add, Rem};
 use std::sync::{Arc, RwLock};
 use std::thread::{JoinHandle, spawn};
 use std::time::SystemTime;
@@ -198,9 +198,10 @@ fn handle_stream(mut stream: TcpStream, data_store: Arc<RwLock<DataStore>>) {
                                 if let Some(RespValue::BulkString(value)) = args.get(1)
                                     && value != "0"
                                 {
-                                    let time = value.parse::<u64>().unwrap();
-                                    let dur = Duration::from_secs(time);
-                                    timeout = Some(Instant::now().add(dur));
+                                    let time = value.parse::<f64>().unwrap();
+                                    let dur_msec = Duration::from_millis((time * 1000.0) as u64);
+
+                                    timeout = Some(Instant::now().add(dur_msec));
                                 } else {
                                     timeout = None;
                                 };
